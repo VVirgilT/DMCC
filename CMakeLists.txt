@@ -5,6 +5,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 set(PS2_GENERATED "" CACHE PATH "Folder with the C++ generated for a game")
+option(PS2_REQUIRE_NATIVE "Require a windowed native player with GPU rendering" OFF)
+if(PS2_REQUIRE_NATIVE AND (EMSCRIPTEN OR NOT PS2_GENERATED))
+    message(FATAL_ERROR "PS2_REQUIRE_NATIVE needs a native toolchain and PS2_GENERATED")
+endif()
 
 if(EMSCRIPTEN)
     add_compile_options(-msimd128 -mtail-call -fwasm-exceptions -sWASM_LEGACY_EXCEPTIONS=0 -pthread)
@@ -88,6 +92,10 @@ if(EMSCRIPTEN OR EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
     endif()
 endif()
 
+if(PS2_REQUIRE_NATIVE AND NOT EXISTS "${PS2_WGPU_DIR}/lib/libwgpu_native.a")
+    message(FATAL_ERROR "Native GPU library missing from PS2_WGPU_DIR: ${PS2_WGPU_DIR}")
+endif()
+
 option(PS2_BUILD_ACCURACY_TESTS "Build disc-free GS, frame scheduling and SPU2 checks" OFF)
 if(PS2_BUILD_ACCURACY_TESTS AND NOT EMSCRIPTEN)
     add_executable(ps2_accuracy tests/runtime_accuracy.cpp)
@@ -140,13 +148,27 @@ if(PS2_GENERATED)
         target_sources(ps2run PRIVATE host/profile.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_PROFILE)
     endif()
-    find_package(SDL2 QUIET)
+    if(PS2_REQUIRE_NATIVE)
+        find_package(SDL2 REQUIRED)
+    else()
+        find_package(SDL2 QUIET)
+    endif()
     if(SDL2_FOUND AND NOT EMSCRIPTEN)
         target_sources(ps2run PRIVATE host/window.cpp host/thread_profile.cpp)
         target_compile_definitions(ps2run PRIVATE PS2_WINDOW)
         target_link_libraries(ps2run PRIVATE SDL2::SDL2)
         if(WIN32)
             target_link_libraries(ps2run PRIVATE psapi winmm)
+            get_filename_component(PS2_COMPILER_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+            add_custom_target(ps2_native_runtime ALL
+                COMMAND ${CMAKE_COMMAND}
+                    "-DPLAYER=$<TARGET_FILE:ps2run>"
+                    "-DCOMPILER_BIN=${PS2_COMPILER_BIN}"
+                    "-DSDL_BIN=$<TARGET_FILE_DIR:SDL2::SDL2>"
+                    "-DCMAKE_OBJDUMP=${CMAKE_OBJDUMP}"
+                    -P "${CMAKE_SOURCE_DIR}/cmake/native_runtime.cmake"
+                DEPENDS ps2run
+                VERBATIM)
         endif()
         if(PS2_BUILD_ACCURACY_TESTS)
             add_executable(ps2_native_host tests/native_host.cpp host/thread_profile.cpp)

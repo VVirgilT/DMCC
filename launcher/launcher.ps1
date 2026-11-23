@@ -229,7 +229,7 @@ function Start-Native([bool]$FromQuickSave = $false) {
     foreach ($need in @($Native, (Join-Path (Split-Path $Native) 'SDL2.dll'), $Elf)) {
         if (-not (Test-Path -LiteralPath $need -PathType Leaf)) {
             if ($DryRun) { throw "Missing $need" }
-            [System.Windows.Forms.MessageBox]::Show("Missing $need`nBuild the native runner first (see HANDOFF.md, 'Native window').", 'Devil May Cry') | Out-Null
+            [System.Windows.Forms.MessageBox]::Show("Missing $need`nBuild the window version with scripts\build_native.ps1.", 'Devil May Cry') | Out-Null
             return
         }
     }
@@ -321,7 +321,7 @@ function Update-Readiness {
         }
     } else {
         foreach ($name in @($Native, $Elf, (Join-Path (Split-Path $Native) 'SDL2.dll'))) {
-            if (-not (Test-Path -LiteralPath $name -PathType Leaf)) { $missing += 'The window version needs to be built. See HANDOFF.md.'; break }
+            if (-not (Test-Path -LiteralPath $name -PathType Leaf)) { $missing += 'Build the window version with scripts\build_native.ps1.'; break }
         }
         if (-not $cardBox.Text.Trim()) { $missing += 'Choose a memory-card filename in Settings.' }
     }

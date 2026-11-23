@@ -1,6 +1,7 @@
 """Disc-free checks for frame comparison: python scripts/test_dmc_regress.py."""
 import unittest
 import tempfile
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -34,11 +35,43 @@ class FrameComparisonTests(unittest.TestCase):
 class RunValidationTests(unittest.TestCase):
     def test_nonzero_exit_fails_even_with_frame_limit_message(self):
         case = dict(name='synthetic', frames=1, state=None, presses=[], checks=[], shots=[])
-        result = SimpleNamespace(returncode=1, stderr='[ee] halted: frame limit reached\n')
+        def fail(cmd, **kwargs):
+            kwargs['stderr'].write(b'[ee] halted: frame limit reached\n')
+            return SimpleNamespace(returncode=1)
         with tempfile.TemporaryDirectory() as out, patch.object(dmc_regress, 'WORK', out), \
-                patch.object(dmc_regress.subprocess, 'run', return_value=result):
+                patch.object(dmc_regress.subprocess, 'run', side_effect=fail):
             problems, _, _ = dmc_regress.run_case(case, False)
         self.assertEqual(problems, ['runner exited with status 1'])
+
+    def test_timeout_preserves_partial_log(self):
+        case = dict(name='synthetic', frames=1, state=None, presses=[], checks=[], shots=[])
+        def hang(cmd, **kwargs):
+            kwargs['stderr'].write(b'last progress before timeout\n')
+            raise subprocess.TimeoutExpired(cmd, kwargs['timeout'])
+        with tempfile.TemporaryDirectory() as out, patch.object(dmc_regress, 'WORK', out), \
+                patch.object(dmc_regress.subprocess, 'run', side_effect=hang):
+            problems, shots, _ = dmc_regress.run_case(case, False, timeout=2)
+            with open(dmc_regress.os.path.join(out, 'synthetic', 'run.log'), 'rb') as log:
+                self.assertEqual(log.read(), b'last progress before timeout\n')
+        self.assertIn('runner timed out after 2s', problems[0])
+        self.assertEqual(shots, [])
+
+    def test_require_aot_checks_coverage(self):
+        case = dict(name='synthetic', frames=1, state=None, presses=[], checks=[], shots=[])
+        for report, problem in ((b'', 'no VU1 compilation coverage report'),
+                                (b'[vu1] interpreter fallbacks 62\n', 'VU1 used 62 interpreter fallbacks'),
+                                (b'[vu1] interpreter fallbacks 0\n', None)):
+            with self.subTest(report=report):
+                def finish(cmd, **kwargs):
+                    kwargs['stderr'].write(b'[ee] halted: frame limit reached\n' + report)
+                    return SimpleNamespace(returncode=0)
+                with tempfile.TemporaryDirectory() as out, patch.object(dmc_regress, 'WORK', out), \
+                        patch.object(dmc_regress.subprocess, 'run', side_effect=finish):
+                    problems, _, _ = dmc_regress.run_case(case, False, require_aot=True)
+                if problem:
+                    self.assertIn(problem, problems[0])
+                else:
+                    self.assertEqual(problems, [])
 
     def test_missing_state_fails(self):
         with patch('sys.argv', ['dmc_regress.py', '--only', 'mission1-idle']), \

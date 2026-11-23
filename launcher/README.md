@@ -2,6 +2,8 @@
 
 Open **Play Devil May Cry.bat** from the repository root.
 
+Build the Windows player first with `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_native.ps1`. This builds the recompilers and player, bundles its runtime DLLs, and runs the disc-free checks. The compiled player uses SDL2 and wgpu-native directly. Playing in Window mode requires the game executable and disc, plus the bundled DLLs.
+
 - **Play:** choose Window or Browser, then Start game. Resume quick save loads the last native F5 snapshot; its timestamp appears below the buttons.
 - **Settings:** select your US-release disc image, a window memory card, picture quality, fullscreen and aspect ratio. Settings are remembered between launches. Use 1x if playback struggles; 2x is the default.
 - **Controls & help:** view default controls, customize the keyboard, restore defaults, or open the window game's log. The keyboard editor scrolls on smaller screens and checks key names before saving.

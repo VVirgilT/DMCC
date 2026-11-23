@@ -74,9 +74,15 @@ A rasterizer change that should not alter output must print the checksum of the 
 
 `eerecomp` emits every guest register access as `c.r[N]` (a field of the `Cpu` struct passed by reference), and every guest store writes `g_ram` through `memcpy`. The compiler must assume such a store can alias `c`, so it reloads registers from memory after each store and after each out-of-line call (the slow memory path, `syscall`, `vu0_*`). Checked with clang -O3 on a block shaped like the generated code (`sw t0,0(a0); sw t1,4(a0); addiu a0,a0,8`): `a0` is reloaded from `c` after each store, and the `PS2_WATCH` flag is re-read before every store for the same reason. Recompiled EE code is the largest consumer on the emulator thread, so caching registers in locals within a block (written back before calls, stores to the cached registers' backing and exits, the way `vurecomp` already keeps VF registers in locals) is likely the biggest single CPU win left. It touches all 65 MB of generated code and has to be validated with the game regressions and probe diffs, so it was not attempted here.
 
+## Windows verification
+
+2026-11-06, runtime at `6e97a14`. All seven disc-free CTest cases and the manual GPU accuracy run passed. The software raster benchmark reproduced `74885681BD3A555B`. Both native renderers passed all nine game cases. GPU frames matched the golden images pixel for pixel. The software renderer's highest mean channel error was 0.09, and its highest 99th-percentile error was 1.
+
+The Emscripten release build succeeded. Headless Chrome loaded `hall22800.ps2` and advanced through gameplay with both WebGPU and the 2D canvas fallback. With WebGPU disabled, the probe reported 9.9–10.7 fps after startup, with the GS worker at 0% idle. This run had no matched pre-change timing sample.
+
+The native regression runner now caps each case at 900 seconds and preserves stderr in `run.log` on timeout. Use `--timeout SECONDS` to set a different per-case limit.
+
 ## Next steps
 
-1. Run `python scripts/dmc_regress.py` (GPU and `PS2_GS=soft`) and rebuild the web page to confirm on real frames; expect identical screenshots.
-2. Measure the browser without WebGPU (`webprobe.mjs --nogpu`) at the castle door state to see how much of the ~10 fps changes.
-3. Recompiler register caching (above), validated with `dmc_regress.py` and `scripts/probediff.py`.
-4. For larger software-renderer gains: split rows across worker threads (each pixel keeps its primitive order; render-to-texture and transfers need barriers). The web build would need a larger `PTHREAD_POOL_SIZE`, and it needs the game regressions and a browser check.
+1. Recompiler register caching (above), validated with `dmc_regress.py` and `scripts/probediff.py`.
+2. For larger software-renderer gains, split rows across worker threads. Each pixel keeps its primitive order, and render-to-texture and transfers need barriers. The web build would need a larger `PTHREAD_POOL_SIZE`, followed by game regressions and a browser check.

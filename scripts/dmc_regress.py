@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Regression checks for the Devil May Cry native build.
 
-usage: python scripts/dmc_regress.py [--record] [--only name,...] [--keep] [--out directory]
+usage: python scripts/dmc_regress.py [--record] [--only name,...] [--keep] [--out directory] [--timeout seconds]
 
 Each case boots fresh or loads a save state from games/dmc, runs the native runner headless for a
 fixed number of frames with scripted input, then checks:
@@ -93,7 +93,7 @@ def mean_p99(a, b):
     return mean, p99
 
 
-def run_case(case, record):
+def run_case(case, record, timeout=900, require_aot=False):
     from PIL import Image
     out = os.path.join(WORK, case['name'])
     shutil.rmtree(out, ignore_errors=True)
@@ -106,12 +106,17 @@ def run_case(case, record):
     for p in case['presses']:
         cmd += ['--press', p]
     env = dict(os.environ, PS2_PEEK_FRAME=PLAYER_POS, PS2_FRAMES_ONLY=','.join(str(f) for f in case['shots']))
-    started = time.time()
-    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, errors='replace')
-    seconds = time.time() - started
-    log = proc.stderr
-    with open(os.path.join(out, 'run.log'), 'w', encoding='utf-8') as f:
-        f.write(log)
+    started = time.monotonic()
+    log_path = os.path.join(out, 'run.log')
+    try:
+        with open(log_path, 'wb') as log_file:
+            proc = subprocess.run(cmd, cwd=ROOT, env=env, stdout=subprocess.DEVNULL, stderr=log_file, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        problem = f'runner timed out after {timeout}s; see {os.path.relpath(log_path, ROOT)}'
+        return [problem], [], time.monotonic() - started
+    seconds = time.monotonic() - started
+    with open(log_path, encoding='utf-8', errors='replace') as f:
+        log = f.read()
     problems = []
     if proc.returncode:
         problems.append(f'runner exited with status {proc.returncode}')
@@ -120,6 +125,12 @@ def run_case(case, record):
         problems.append('did not reach the frame limit' + (f' ({reason.group(1)})' if reason else f' (exit {proc.returncode})'))
     if '[crash]' in log:
         problems.append('crashed: ' + re.search(r'\[crash\].*', log).group(0))
+    if require_aot:
+        fallback = re.search(r'^\[vu1\] interpreter fallbacks (\d+)$', log, re.M)
+        if not fallback:
+            problems.append('no VU1 compilation coverage report; rebuild the native runner')
+        elif int(fallback[1]):
+            problems.append(f'VU1 used {fallback[1]} interpreter fallbacks; record and recompile the missing programs')
     for pattern in (r'\[sys\] unhandled syscall.*', r'\[iop\] missing .*'):
         m = re.search(pattern, log)
         if m:
@@ -164,7 +175,11 @@ def main():
     parser.add_argument('--only', help='comma-separated case names')
     parser.add_argument('--keep', action='store_true', help='keep every dumped frame')
     parser.add_argument('--out', default=WORK, help='output directory (use distinct directories for concurrent runs)')
+    parser.add_argument('--timeout', type=int, default=900, help='maximum seconds per case (default: %(default)s)')
+    parser.add_argument('--require-aot', action='store_true', help='fail on VU1 interpreter fallbacks or a missing coverage report')
     args = parser.parse_args()
+    if args.timeout < 1:
+        parser.error('--timeout must be positive')
     WORK = os.path.abspath(args.out)
     for need in (RUNNER, ELF, ISO):
         if not os.path.exists(need):
@@ -180,7 +195,7 @@ def main():
             print(f"FAIL {case['name']}: no save state {case['state']}")
             failed += 1
             continue
-        problems, shots, seconds = run_case(case, args.record)
+        problems, shots, seconds = run_case(case, args.record, args.timeout, args.require_aot)
         status = 'FAIL' if problems else 'ok  '
         failed += bool(problems)
         print(f"{status} {case['name']:<16} {seconds:5.1f}s  {'; '.join(shots)}")

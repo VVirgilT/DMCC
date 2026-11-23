@@ -22,12 +22,14 @@ out.mkdir(parents=True, exist_ok=True)
 runner = root / 'build/native-dmc/ps2run.exe'
 base = [str(runner), str(root / 'games/dmc/disc/SLUS_202.16'), '--disc', str(root.parent / 'Devil May Cry.iso'), '--memcard', str(out / 'test-card.ps2')]
 env = os.environ.copy()
+if os.name == 'nt':
+    env['PATH'] = os.path.join(os.environ['SystemRoot'], 'System32')
 for name in ('PS2_TIME', 'PS2_ONE_THREAD', 'PS2_NO_VU_THREAD', 'PS2_THREAD_PROFILE', 'PS2_QUICKSAVE_AT', 'PS2_QUICKSAVE', 'PS2_KEYS', 'PS2_FRAMES_ONLY', 'PS2_DUMP', 'PS2_DUMP_AUDIO', 'PS2_DUMP_VRAM'):
     env.pop(name, None)
 env.update(PS2_SCALE='2', PS2_GS='gpu')
 card_fixture = out / 'protocol-card.ps2'
 card_fixture.write_bytes(bytes([0x12, 0x34, 0x56]) + bytes([0xFF]) * (8650752 - 3))
-subprocess.run([str(root / 'build/native-dmc/ps2_native_host.exe'), '--read-card', str(card_fixture)], cwd=root, check=True, timeout=10)
+subprocess.run([str(root / 'build/native-dmc/ps2_native_host.exe'), '--read-card', str(card_fixture)], cwd=root, env=env, check=True, timeout=10)
 
 def run(name, options, extra=None, expect_success=True):
     run_env = env | (extra or {})
@@ -38,6 +40,8 @@ def run(name, options, extra=None, expect_success=True):
     if expect_success:
         assert result.returncode == 0 and 'frame limit reached' in text, name + ' did not finish normally'
         assert 'unhandled syscall' not in text and 'missing code' not in text, name + ' encountered unimplemented code'
+        fallback = re.search(r'^\[vu1\] interpreter fallbacks (\d+)$', text, re.M)
+        assert fallback and int(fallback[1]) == 0, name + ' did not run entirely through compiled VU1 entries'
     else:
         assert result.returncode != 0, name + ' should refuse an invalid checkpoint'
     print(f'{name}: {time.monotonic() - start:.2f}s', flush=True)

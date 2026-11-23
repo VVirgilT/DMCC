@@ -119,12 +119,13 @@ int main(int argc, char **argv) {
         const char *profile = std::getenv("PS2_PROFILE");
         const char *profile_from = std::getenv("PS2_PROFILE_FROM");
         if (profile) start_profile(profile_from ? std::strtoull(profile_from, nullptr, 10) : 0);
-        const int result = ps2::run();
-        if (profile) write_profile(profile);
-        return result;
-#else
-        return ps2::run();
 #endif
+        const int result = ps2::run();
+#ifdef PS2_PROFILE
+        if (profile) write_profile(profile);
+#endif
+        std::fprintf(stderr, "[vu1] interpreter fallbacks %llu\n", static_cast<unsigned long long>(ps2::vu1_interpreted_calls()));
+        return result;
     };
 #ifdef PS2_WINDOW
     if (window) return run_window(emulate);

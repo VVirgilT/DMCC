@@ -1,6 +1,6 @@
 # Devil May Cry Port - Handoff
 
-Last updated: 2026-11-02. Integrated branch `main` (includes all work from `dmc-port`).
+Last updated: 2026-11-22. Integrated branch `main` (includes all work from `dmc-port`).
 
 Target: Devil May Cry, NTSC-U (`SLUS_202.16`), disc image at `..\Devil May Cry.iso` (outside the repository).
 
@@ -46,12 +46,8 @@ ninja -C build/tools eerecomp vurecomp
 & build/tools/eerecomp.exe 'C:\Users\allen\AppData\Local\Temp\dmc-audit\SLUS_202.16' --entries generated/dmc/entries.txt --out generated/dmc
 & build/tools/vurecomp.exe games/dmc/vu1 generated/dmc
 
-# native runner with a window
-cmake -S . -B build/native-dmc -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=clang++ `
-  "-DPS2_GENERATED=$((Get-Location).Path)/generated/dmc" `
-  "-DSDL2_DIR=$((Get-Location).Path)/third_party/SDL2-2.32.10/x86_64-w64-mingw32/lib/cmake/SDL2"
-ninja -C build/native-dmc ps2run
-Copy-Item third_party/SDL2-2.32.10/x86_64-w64-mingw32/bin/SDL2.dll build/native-dmc/
+# native Windows runner, runtime DLLs and disc-free checks
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build_native.ps1
 
 # web build, then serve it
 powershell -ExecutionPolicy Bypass -File scripts/build_web.ps1 dmc
@@ -60,6 +56,7 @@ python scripts/serve.py build/web-dmc "..\Devil May Cry.iso" 8620 --record games
 
 - The boot ELF and `SYSTEM.CNF` the web build packs are in `games/dmc/disc/` (copied from the disc).
 - Re-run the CMake configure after adding generated files (new `vu1_*.cpp`); the sources are globbed.
+- The native build uses existing dependencies and requires both SDL2 and wgpu-native. It copies SDL2 and compiler runtime DLLs next to `ps2run.exe`, including transitive dependencies. The player runs with a Windows-only `PATH`. Set `-SdlDir`, `-WgpuDir` or `-Compiler` for a different local installation. Direct CMake builds can use `-DPS2_REQUIRE_NATIVE=ON` and build the `ps2_native_runtime` target on Windows.
 - The first web build takes several minutes (65 MB of generated C++); runtime-only rebuilds are quick.
 - If Windows Defender quarantines `tools/emsdk/upstream/bin/wasm-opt.exe` again, web links fail with "binaryen executable not found". Restore it from Windows Security > Protection history.
 
@@ -68,6 +65,7 @@ python scripts/serve.py build/web-dmc "..\Devil May Cry.iso" 8620 --record games
 | Command | What it does |
 |---|---|
 | `python scripts/dmc_regress.py` | 9 cases: boot to title, Options menu, shop cutscene, Mission 1 idle/jump/walk, castle hall, sealed door, upper gallery. Fails on a crash, early halt, unhandled syscall, missing IOP import, missing code, a jump that does not land, a walk that does not move, or a screenshot that differs from `games/dmc/golden` (mean > 0.25 or p99 > 12). `--record` refreshes the golden frames; `PS2_GS=soft` checks the software renderer against them. |
+| `python scripts/dmc_regress.py --require-aot` | Also requires a native coverage report and zero VU1 interpreter fallbacks. The local build has 28 compiled VU1 entries after capturing two missing castle programs. All nine cases pass this check. |
 | `python scripts/dmc_explore.py <state> <steps> --start-frame N [--stop-at-battle]` | Greedy explorer: from each checkpoint tries the four stick directions with jumps or Cross taps, keeps the run that ends farthest from where Dante has been (height weighted), reports crashes and missing code, and stops when the battle flag sets. |
 | `powershell -File scripts/webprobe.ps1`, then `node scripts/webprobe.mjs <url> <seconds> [--shot f.png] [--every ms] [--profile s] [--nogpu]` | Headless Chrome harness for the web build: fps/status line, console, screenshot, per-worker CPU profile, and a no-WebGPU mode. `webprobe.ps1 -Stop` closes it. Use it instead of the Claude browser pane for timing; the pane is throttled to ~1 fps when the app window is in the background. |
 | `ps2_accuracy --raster-bench [passes]` (with `-DPS2_BUILD_ACCURACY_TESTS=ON`, `PS2_GS=soft`) | Software rasterizer workload: best time and a GS memory checksum. Output-preserving rasterizer changes must keep the checksum; see [docs/PERFORMANCE_AUDIT.md](docs/PERFORMANCE_AUDIT.md). |
@@ -96,6 +94,7 @@ Frame/rendering audit: see [docs/ACCURACY_AUDIT.md](docs/ACCURACY_AUDIT.md). Sha
 4. **Unconfirmed cutscene effect**: hard-edged rectangular fire patches on Dante in the stabbing cutscene (all resolutions). Possibly correct; needs a hardware or PCSX2 reference.
 5. **Software renderer speed in the browser** (~10 fps measured before the 2026-11-02 audit, which cut rasterizer instructions ~16%; not re-measured in the browser). The GS thread is the bottleneck. Only matters without WebGPU. See [docs/PERFORMANCE_AUDIT.md](docs/PERFORMANCE_AUDIT.md).
 6. Without WebGPU the page can log a one-off `requestAdapter` TypeError from WebGPU glue code; the game still runs.
+7. **Compiled VU1 flag-state comparison**. `PS2_VU_CHECK=1` reports flag-only differences in the castle cases, including existing programs for which the generator emits no flag reads or writes. Registers and VU memory matched in the reported samples, and checked frames match the goldens. The effect of flag elimination across program boundaries needs further review.
 
 ## Next steps
 
